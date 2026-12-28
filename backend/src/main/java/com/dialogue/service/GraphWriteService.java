@@ -157,6 +157,15 @@ public class GraphWriteService {
         e.setId(id);
         requireNode(e.getSourceNodeId(), e.getChapterId());
         e.setTargetNodeKey(requireNode(e.getTargetNodeId(), e.getChapterId()).getNodeKey());
+        String normalizedOption = e.getOptionText() == null ? "" : e.getOptionText().trim();
+        List<DialogueEdge> samePair = edges.selectList(new LambdaQueryWrapper<DialogueEdge>()
+                .eq(DialogueEdge::getChapterId, e.getChapterId())
+                .eq(DialogueEdge::getSourceNodeId, e.getSourceNodeId())
+                .eq(DialogueEdge::getTargetNodeId, e.getTargetNodeId()));
+        boolean duplicate = samePair.stream().anyMatch(existing ->
+                !existing.getId().equals(id)
+                        && (existing.getOptionText() == null ? "" : existing.getOptionText().trim()).equals(normalizedOption));
+        Assert.isTrue(!duplicate, "该连线已存在，无需重复创建");
         if (id == null) {
             if (e.getSortOrder() == null) e.setSortOrder(edges.nextOrder(e.getChapterId(), e.getSourceNodeId()));
             edges.insert(e);

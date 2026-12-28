@@ -1124,12 +1124,41 @@ const onMoveNode = async ({ id, posX, posY }) => {
 
 const onCreateEdge = async (payload) => {
   const chapterId = currentChapterId.value, binding = currentBinding.value
+  const opt = (payload.optionText || '').trim()
+  const duplicated = edges.value.some((e) =>
+    e.sourceNodeId === payload.sourceNodeId
+    && e.targetNodeId === payload.targetNodeId
+    && (e.optionText || '').trim() === opt
+  )
+  if (duplicated) {
+    ElMessage.info('该连线已存在')
+    return
+  }
   const created = await graphApi.createEdge({ ...payload, chapterId: currentChapterId.value })
-  scheduleAutoWriteback(binding)
-  if (chapterId !== currentChapterId.value) return
-  integrityReport.value = null
+  if (chapterId !== currentChapterId.value) {
+    scheduleAutoWriteback(binding)
+    return
+  }
   edges.value.push(created)
-  ElMessage.success('分支连线已创建')
+
+  // 智能联动：从结束节点往外连线时，自动将原结束节点转为对话节点，并将末端新对话节点设为结束节点
+  let autoShiftedEnd = false
+  const srcNode = nodes.value.find((n) => n.id === payload.sourceNodeId)
+  const tgtNode = nodes.value.find((n) => n.id === payload.targetNodeId)
+  if (srcNode && srcNode.nodeType === 'END') {
+    const updatedSrc = await graphApi.updateNode(srcNode.id, { ...srcNode, nodeType: 'DIALOGUE' })
+    Object.assign(srcNode, updatedSrc)
+    autoShiftedEnd = true
+    const targetHasOutgoing = edges.value.some((e) => e.sourceNodeId === tgtNode?.id)
+    if (tgtNode && tgtNode.nodeType === 'DIALOGUE' && !targetHasOutgoing) {
+      const updatedTgt = await graphApi.updateNode(tgtNode.id, { ...tgtNode, nodeType: 'END' })
+      Object.assign(tgtNode, updatedTgt)
+    }
+  }
+
+  scheduleAutoWriteback(binding)
+  integrityReport.value = null
+  ElMessage.success(autoShiftedEnd ? '连线已创建，并已自动顺延结束节点' : '分支连线已创建')
 }
 
 const onUpdateEdge = async (edge, patch) => {
