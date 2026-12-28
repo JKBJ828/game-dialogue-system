@@ -324,9 +324,10 @@ public class ExternalSyncService {
         }
 
         // 1. 写前结构完整性检查：有断链/缺入口/死节点/环路则拒绝污染原 JSON，仅保留在 MySQL 草稿态
+        Assert.notNull(chapterMapper.lockById(chapterId), "章节已删除");
         IntegrityReportVO report = integrityCheckService.checkChapter(chapterId);
-        if (!report.isPassed()) {
-            String reason = "结构检查未通过（" + report.getErrorCount() + " 项错误），已保存在工作台草稿，未覆盖原文件";
+        if (!report.isPassed() || !report.getOrphanNodes().isEmpty()) {
+            String reason = "结构检查未通过（" + report.getErrorCount() + " 项错误，" + report.getOrphanNodes().size() + " 个孤立节点），已保存在工作台草稿，未覆盖原文件";
             binding.setLastWritebackStatus("DRAFT");
             binding.setLastWritebackMessage(reason);
             bindingMapper.updateById(binding);
@@ -343,6 +344,12 @@ public class ExternalSyncService {
         }
 
         try {
+            GraphVO graph = chapterGraphService.load(chapterId);
+            boolean tower = "guaji_tower".equals(source.getPresetType());
+            if (!tower && TowerPlan.hasChoices(graph)) throw new TowerPlan.Draft("当前文件格式只支持顺序台词，不能写入选项分支");
+            for (DialogueEdge e : graph.getEdges()) {
+                if (StringUtils.hasText(e.getConditionExpr())) throw new TowerPlan.Draft("当前游戏预设不支持条件表达式");
+            }
             // 2. 首次写回自动保留 .bak 备份
             if (!Integer.valueOf(1).equals(source.getBackupCreated())) {
                 Path bak = Path.of(source.getFilePath() + ".bak");
@@ -352,7 +359,6 @@ public class ExternalSyncService {
                 source.setBackupCreated(1);
             }
 
-            GraphVO graph = chapterGraphService.load(chapterId);
             Map<String, String> mapping = parseStringMap(source.getFieldMappingJson());
             Map<String, Object> customHeaders = parseObjectMap(binding.getCustomHeadersJson());
 
@@ -372,7 +378,7 @@ public class ExternalSyncService {
                 if ("guaji_pet_lines".equals(source.getPresetType())) {
                     applyPetPoolWriteBack(rootObj, mapping, lookupKey, binding.getItemKey(), graph);
                 } else {
-                    applyEventArrayWriteBack(rootObj, mapping, lookupKey, binding.getItemKey(), graph, customHeaders);
+                    applyEventArrayWriteBack(rootObj, mapping, lookupKey, binding.getItemKey(), graph, customHeaders, tower, binding);
                 }
                 serialized = raw.substring(0, raw.length() - json.length())
                         + JsonSourceEditor.render(MAPPER, json, original, rootNode);
@@ -406,6 +412,12 @@ public class ExternalSyncService {
                     "filePath", source.getFilePath(),
                     "syncedAt", now.toString()
             );
+        } catch (TowerPlan.Draft ex) {
+            String reason = ex.getMessage() + "，已保留工作台草稿，未覆盖文件";
+            binding.setLastWritebackStatus("DRAFT");
+            binding.setLastWritebackMessage(reason);
+            bindingMapper.updateById(binding);
+            return Map.of("bound",true,"status","DRAFT","message",reason);
         } catch (Exception ex) {
             String reason = "写回失败: " + ex.getMessage();
             binding.setLastWritebackStatus("ERROR");
@@ -566,6 +578,7 @@ public class ExternalSyncService {
             edgeMapper.delete(new LambdaQueryWrapper<DialogueEdge>().eq(DialogueEdge::getChapterId, chapter.getId()));
             nodeMapper.delete(new LambdaQueryWrapper<DialogueNode>().eq(DialogueNode::getChapterId, chapter.getId()));
             existing.setCustomHeadersJson(MAPPER.writeValueAsString(headers));
+            existing.setScriptIndexJson("{}");
             existing.setLastWritebackStatus("IMPORTED");
             existing.setLastWritebackMessage("已从磁盘导入");
             bindingMapper.updateById(existing);
@@ -626,7 +639,9 @@ public class ExternalSyncService {
     private void upsertTowerScriptChapter(Long projectId, Long sourceId, String itemKey, String title, String summary,
                                           int sortOrder, JsonNode scriptArr, Map<String, Object> headers) throws IOException {
         DialogueChapter chapter = findOrCreateBoundChapter(projectId, sourceId, itemKey, title, summary, sortOrder, headers);
-        List<DialogueNode> prevTail = new ArrayList<>();
+        List<DialogueNode> steps = new ArrayList<>();
+        Map<Integer,List<DialogueNode>> tails = new HashMap<>();
+        ObjectNode origins = MAPPER.createObjectNode();
         int seq = 1;
         int col = 0;
         Long entryId = null;
@@ -651,20 +666,30 @@ public class ExternalSyncService {
             nodeMapper.insert(mainNode);
             if (entryId == null) entryId = mainNode.getId();
 
-            for (DialogueNode p : prevTail) {
-                insertEdge(chapter.getId(), p, mainNode, "", 1);
-            }
-            prevTail.clear();
+            steps.add(mainNode);
+            origins.put("n"+mainNode.getId(), i);
             col++;
 
             if (hasChoices) {
                 int optCount = choices.size();
                 for (int c = 0; c < optCount; c++) {
                     JsonNode ch = choices.get(c);
+                    Assert.hasText(ch.path("label").asText(), "试炼塔选项缺少文字");
+                    int dest = i+1;
+                    if (ch.has("next_step") && !ch.path("next_step").asText().equals("-1")) {
+                        JsonNode jump = ch.path("next_step");
+                        Assert.isTrue(jump.isNumber() && jump.asDouble() == jump.asInt() && jump.asInt() >= 0
+                                && jump.asInt() < scriptArr.size() && jump.asInt() != i, "选项跳转 next_step 无效");
+                        dest = jump.asInt();
+                    }
+                    if (ch.path("reply").asText("").isEmpty() && dest < scriptArr.size()) {
+                        // 无回复时直接跳转，等步骤全部创建后再连线。
+                        continue;
+                    }
                     DialogueNode replyNode = new DialogueNode();
                     replyNode.setChapterId(chapter.getId());
                     replyNode.setNodeKey(String.format("N%03d", seq++));
-                    replyNode.setNodeType(isLast ? "END" : "DIALOGUE");
+                    replyNode.setNodeType(dest == scriptArr.size() ? "END" : "DIALOGUE");
                     replyNode.setSpeaker(toChineseSpeaker(ch.path("reply_speaker").asText(step.path("speaker").asText("hero"))));
                     replyNode.setEmotion("normal");
                     replyNode.setContent(ch.path("reply").asText(""));
@@ -672,22 +697,39 @@ public class ExternalSyncService {
                     replyNode.setPosX(120.0 + col * 270.0);
                     replyNode.setPosY(140.0 + c * 150.0);
                     nodeMapper.insert(replyNode);
-                    insertEdge(chapter.getId(), mainNode, replyNode, ch.path("label").asText("选项" + (c + 1)), c + 1);
-                    prevTail.add(replyNode);
+                    DialogueEdge option = insertEdge(chapter.getId(), mainNode, replyNode, ch.path("label").asText(), c + 1);
+                    origins.putArray("e"+option.getId()).add(i).add(c);
+                    if (dest < scriptArr.size()) tails.computeIfAbsent(dest,k -> new ArrayList<>()).add(replyNode);
                 }
                 col++;
-            } else {
-                prevTail.add(mainNode);
+            } else if (!isLast) {
+                tails.computeIfAbsent(i+1,k -> new ArrayList<>()).add(mainNode);
             }
         }
-
+        for (int i=0;i<steps.size();i++) {
+            for (DialogueNode tail : tails.getOrDefault(i,List.of())) insertEdge(chapter.getId(),tail,steps.get(i),"",1);
+            JsonNode choices = scriptArr.get(i).path("choices");
+            for (int c=0;c<choices.size();c++) {
+                JsonNode choice = choices.get(c);
+                if (!choice.path("reply").asText("").isEmpty()) continue;
+                int dest = choice.path("next_step").asInt(-1);
+                if (dest < 0) dest = i+1;
+                if (dest >= steps.size()) continue;
+                DialogueEdge option = insertEdge(chapter.getId(),steps.get(i),steps.get(dest),choice.path("label").asText(),c+1);
+                origins.putArray("e"+option.getId()).add(i).add(c);
+            }
+        }
+        ExtChapterBinding binding = bindingMapper.selectOne(new LambdaQueryWrapper<ExtChapterBinding>()
+                .eq(ExtChapterBinding::getChapterId, chapter.getId()));
+        binding.setScriptIndexJson(origins.toString());
+        bindingMapper.updateById(binding);
         if (entryId != null) {
             chapter.setEntryNodeId(entryId);
             chapterMapper.updateById(chapter);
         }
     }
 
-    private void insertEdge(Long chapterId, DialogueNode src, DialogueNode dst, String optionText, int sortOrder) {
+    private DialogueEdge insertEdge(Long chapterId, DialogueNode src, DialogueNode dst, String optionText, int sortOrder) {
         DialogueEdge edge = new DialogueEdge();
         edge.setChapterId(chapterId);
         edge.setSourceNodeId(src.getId());
@@ -701,6 +743,7 @@ public class ExternalSyncService {
             src.setNextNodeKey(dst.getNodeKey());
             nodeMapper.updateById(src);
         }
+        return edge;
     }
 
     // ---------- 无损写回内部实现 ----------
@@ -734,7 +777,7 @@ public class ExternalSyncService {
 
     private void applyEventArrayWriteBack(ObjectNode rootObj, Map<String, String> mapping,
                                           String lookupKey, String currentKey, GraphVO graph,
-                                          Map<String, Object> customHeaders) {
+                                          Map<String, Object> customHeaders, boolean tower, ExtChapterBinding binding) throws IOException {
         String arrayKey = mapping.getOrDefault("rootArrayKey", "events");
         Assert.isTrue(rootObj.path(arrayKey).isArray(), "找不到原章节数组，请检查文件与映射");
         ArrayNode arr = (ArrayNode) rootObj.get(arrayKey);
@@ -778,8 +821,8 @@ public class ExternalSyncService {
         }
 
         // 与导入优先级一致。同一事件的聊天和旁白是独立文案，不进行相互转换。
-        if (populated(targetItem.path(scriptField))) {
-            writeBackTowerScript(targetItem, linesField, scriptField, graph);
+        if (populated(targetItem.path(scriptField)) || (tower && TowerPlan.hasChoices(graph))) {
+            writeBackTowerScript(targetItem, linesField, scriptField, graph, binding);
             return;
         }
         boolean chat = populated(targetItem.path(chatField));
@@ -803,72 +846,72 @@ public class ExternalSyncService {
         targetItem.set(body, output);
     }
 
-    private void writeBackTowerScript(ObjectNode targetItem, String linesField, String scriptField, GraphVO graph) {
-        Map<Long, DialogueNode> byId = graph.getNodes().stream()
-                .collect(Collectors.toMap(DialogueNode::getId, Function.identity()));
-        Map<Long, List<DialogueEdge>> outMap = graph.getEdges().stream()
-                .collect(Collectors.groupingBy(DialogueEdge::getSourceNodeId));
-
-        DialogueNode start = graph.getNodes().stream()
-                .filter(n -> "START".equalsIgnoreCase(n.getNodeType()))
-                .findFirst().orElse(null);
-
-        JsonNode originalScript = targetItem.path(scriptField);
-        // 只同步原本就是脚本正文镜像的 lines，独立旁白保持原样。
-        JsonNode originalLines = targetItem.path(linesField);
-        boolean mirrored = originalLines.isArray() && originalLines.size() == originalScript.size();
-        for (int i = 0; mirrored && i < originalScript.size(); i++) {
-            mirrored = originalLines.path(i).equals(originalScript.path(i).path("text"));
+    private void writeBackTowerScript(ObjectNode item, String linesField, String scriptField,
+                                      GraphVO graph, ExtChapterBinding binding) throws IOException {
+        JsonNode old = item.path(scriptField);
+        JsonNode origins = StringUtils.hasText(binding.getScriptIndexJson())
+                ? MAPPER.readTree(binding.getScriptIndexJson()) : MAPPER.createObjectNode();
+        Set<Long> originalSteps = new HashSet<>();
+        for (DialogueNode n : graph.getNodes()) {
+            if (origins.has("n"+n.getId())) originalSteps.add(n.getId());
         }
-        ArrayNode scriptArr = MAPPER.createArrayNode();
-        ArrayNode linesArr = MAPPER.createArrayNode();
-        Set<Long> visited = new HashSet<>();
+        if (populated(old) && originalSteps.isEmpty())
+            throw new TowerPlan.Draft("脚本缺少原步骤对应关系，请先备份草稿并重导");
+        TowerPlan plan = new TowerPlan(graph,originalSteps);
+        JsonNode lines = item.path(linesField);
+        boolean mirror = !populated(old) || (lines.isArray() && lines.size()==old.size());
+        for (int i=0;mirror && i<old.size();i++) mirror = lines.path(i).equals(old.path(i).path("text"));
 
-        DialogueNode curr = start;
-        while (curr != null && visited.add(curr.getId())) {
-            JsonNode previous = originalScript.path(scriptArr.size());
+        ObjectNode nextOrigins = MAPPER.createObjectNode();
+        ArrayNode script = MAPPER.createArrayNode(), texts = MAPPER.createArrayNode();
+        for (TowerPlan.Step planned : plan.steps) {
+            DialogueNode node = planned.node();
+            int i = script.size();
+            String nodeKey = "n"+node.getId();
+            JsonNode previous = old.path(origins.path(nodeKey).asInt(-1));
             ObjectNode step = previous.isObject() ? previous.deepCopy() : MAPPER.createObjectNode();
-            step.remove(List.of("portrait_pos", "bg_id", "choices"));
-            String spId = toEnglishSpeakerId(curr.getSpeaker());
-            step.put("speaker", spId);
-            parseRemarkToStep(curr.getRemark(), step);
-            String text = curr.getContent() == null ? "" : curr.getContent();
-            step.put("text", text);
-            linesArr.add(text);
-
-            List<DialogueEdge> outs = outMap.getOrDefault(curr.getId(), Collections.emptyList());
-            if (outs.size() > 1 || (outs.size() == 1 && StringUtils.hasText(outs.get(0).getOptionText()))) {
-                ArrayNode choicesArr = MAPPER.createArrayNode();
-                DialogueNode converge = null;
-                for (DialogueEdge e : outs) {
-                    DialogueNode replyNode = byId.get(e.getTargetNodeId());
-                    if (replyNode == null) continue;
-                    visited.add(replyNode.getId());
-                    JsonNode oldChoice = previous.path("choices").path(choicesArr.size());
-                    ObjectNode choiceObj = oldChoice.isObject() ? oldChoice.deepCopy() : MAPPER.createObjectNode();
-                    choiceObj.put("label", StringUtils.hasText(e.getOptionText()) ? e.getOptionText() : "继续");
-                    choiceObj.put("reply", replyNode.getContent() == null ? "" : replyNode.getContent());
-                    choiceObj.put("reply_speaker", toEnglishSpeakerId(replyNode.getSpeaker()));
-                    choicesArr.add(choiceObj);
-
-                    if (converge == null) {
-                        List<DialogueEdge> replyOuts = outMap.getOrDefault(replyNode.getId(), Collections.emptyList());
-                        if (!replyOuts.isEmpty()) {
-                            converge = byId.get(replyOuts.get(0).getTargetNodeId());
-                        }
-                    }
-                }
-                step.set("choices", choicesArr);
-                scriptArr.add(step);
-                curr = converge;
-            } else {
-                scriptArr.add(step);
-                curr = outs.isEmpty() ? null : byId.get(outs.get(0).getTargetNodeId());
+            nextOrigins.put(nodeKey,i);
+            String speaker = toEnglishSpeakerId(node.getSpeaker());
+            if (!previous.isObject() || previous.has("speaker") || !"hero".equals(speaker)) step.put("speaker",speaker);
+            if (!Objects.equals(buildStepRemark(previous),Objects.toString(node.getRemark(),""))) {
+                step.remove(List.of("portrait_pos","bg_id"));
+                parseRemarkToStep(node.getRemark(),step);
             }
+            String text = Objects.toString(node.getContent(),"");
+            if (previous.has("text") || !text.isEmpty() || !previous.isObject()) step.put("text",text);
+            texts.add(text);
+            ArrayNode choices = MAPPER.createArrayNode();
+            for (TowerPlan.Choice option : planned.choices()) {
+                String edgeKey = "e"+option.edge().getId();
+                JsonNode pos = origins.path(edgeKey);
+                JsonNode prior = old.path(pos.path(0).asInt(-1)).path("choices").path(pos.path(1).asInt(-1));
+                ObjectNode choice = prior.isObject() ? prior.deepCopy() : MAPPER.createObjectNode();
+                nextOrigins.putArray(edgeKey).add(i).add(choices.size());
+                choice.put("label",option.edge().getOptionText());
+                DialogueNode reply = option.reply();
+                if (reply != null) {
+                    String value = Objects.toString(reply.getContent(),"");
+                    if (!value.isEmpty() || prior.has("reply")) choice.put("reply",value);
+                    String who = toEnglishSpeakerId(reply.getSpeaker());
+                    if (prior.has("reply_speaker") || !who.equals(speaker) || !prior.isObject()) choice.put("reply_speaker",who);
+                } else if (!prior.path("reply").asText("").isEmpty()) {
+                    choice.remove(List.of("reply","reply_speaker"));
+                }
+                if (option.destination() != null) {
+                    int dest = plan.positions.get(option.destination());
+                    if (dest != i+1 || prior.path("next_step").asInt(-1)>=0) choice.put("next_step",dest);
+                } else {
+                    choice.remove("next_step");
+                }
+                choices.add(choice);
+            }
+            if (!choices.isEmpty()) step.set("choices",choices);
+            else if (populated(previous.path("choices"))) step.remove("choices");
+            script.add(step);
         }
-        Assert.isTrue(visited.size() == graph.getNodes().size(), "脚本无法完整表达当前分支，已取消写回");
-        if (mirrored) targetItem.set(linesField, linesArr);
-        targetItem.set(scriptField, scriptArr);
+        if (mirror) item.set(linesField,texts);
+        item.set(scriptField,script);
+        binding.setScriptIndexJson(nextOrigins.toString());
     }
 
     private List<DialogueNode> traverseBfs(GraphVO graph) {

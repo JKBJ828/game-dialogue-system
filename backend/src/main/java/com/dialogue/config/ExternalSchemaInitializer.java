@@ -42,6 +42,7 @@ public class ExternalSchemaInitializer {
                         source_id BIGINT NOT NULL,
                         item_key VARCHAR(120) NOT NULL,
                         custom_headers_json TEXT,
+                        script_index_json MEDIUMTEXT,
                         last_writeback_status VARCHAR(40) DEFAULT 'SYNCED',
                         last_writeback_message VARCHAR(500) DEFAULT '',
                         last_writeback_at DATETIME NULL,

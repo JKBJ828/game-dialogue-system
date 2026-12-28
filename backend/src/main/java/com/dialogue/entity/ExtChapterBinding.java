@@ -16,6 +16,8 @@ public class ExtChapterBinding {
     private Long sourceId;
     private String itemKey;
     private String customHeadersJson;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String scriptIndexJson;
     private String lastWritebackStatus;
     private String lastWritebackMessage;
     private LocalDateTime lastWritebackAt;
