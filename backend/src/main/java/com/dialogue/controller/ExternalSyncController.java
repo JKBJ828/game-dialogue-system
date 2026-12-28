@@ -3,9 +3,12 @@ package com.dialogue.controller;
 import com.dialogue.common.Result;
 import com.dialogue.entity.ExtDataSource;
 import com.dialogue.service.ExternalSyncService;
+import com.dialogue.service.LocalPathPickerService;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.net.InetAddress;
 import java.util.Map;
 
 /**
@@ -17,6 +20,29 @@ import java.util.Map;
 public class ExternalSyncController {
 
     private final ExternalSyncService syncService;
+    private final LocalPathPickerService pathPickerService;
+
+    @PostMapping("/browse-path")
+    public Result<Map<String, Object>> browsePath(
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request) throws Exception {
+        String remoteAddr = request == null ? "" : request.getRemoteAddr();
+        if (!isLoopback(remoteAddr)) {
+            return Result.fail("仅本机运行时支持弹出系统选择框，请直接输入路径");
+        }
+        String mode = body != null && body.get("mode") != null ? String.valueOf(body.get("mode")) : "directory";
+        String initialPath = body != null && body.get("initialPath") != null ? String.valueOf(body.get("initialPath")) : "";
+        return Result.ok(pathPickerService.browse(mode, initialPath));
+    }
+
+    private boolean isLoopback(String addr) {
+        if (addr == null || addr.isBlank()) return false;
+        try {
+            return InetAddress.getByName(addr).isLoopbackAddress();
+        } catch (Exception e) {
+            return false;
+        }
+    }
 
     @GetMapping("/projects/{projectId}")
     public Result<Map<String, Object>> listBindings(@PathVariable Long projectId) {

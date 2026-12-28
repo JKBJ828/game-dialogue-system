@@ -380,10 +380,13 @@
       <p v-else>新绑定默认自动写回原文件。首次写回保留 .bak 备份，可在分类配置中关闭自动写回。</p>
       <el-form :model="importForm" label-width="100px" size="small">
         <el-form-item :label="demoSync ? '示例文件名' : '本机路径'">
-          <el-input v-model="importForm.path" placeholder="如 E:\guaji\game\data 或单个 .json / .csv 文件路径" />
-          <div style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap">
-            <el-button v-if="!demoSync" size="small" plain @click="importForm.path = 'E:\\guaji\\game\\data'">
-              一键填入 guaji 剧情目录
+          <el-input v-model="importForm.path" placeholder="输入本机文件夹路径，或单个 .json / .csv 文件路径" />
+          <div v-if="!demoSync" style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap">
+            <el-button size="small" plain :loading="browsingPath === 'directory'" :disabled="Boolean(browsingPath)" @click="browseLocalPath('directory')">
+              选择文件夹
+            </el-button>
+            <el-button size="small" plain :loading="browsingPath === 'file'" :disabled="Boolean(browsingPath)" @click="browseLocalPath('file')">
+              选择文件
             </el-button>
           </div>
         </el-form-item>
@@ -526,6 +529,7 @@ const externalBindings = ref([])
 const collapsedCategories = ref(new Set())
 const importDialogVisible = ref(false)
 const importingJson = ref(false)
+const browsingPath = ref('')
 const importForm = reactive({ includeAll:false, path: '', categoryName: '', presetType: 'auto' })
 const sourceDialogVisible = ref(false)
 const sourceForm = reactive({ id: null, categoryName: '', filePath: '', autoWriteback: true, fieldMappingJson: '{}' })
@@ -657,6 +661,20 @@ const openImportDialog = () => {
   importForm.categoryName = ''
   importForm.presetType = 'auto'
   importDialogVisible.value = true
+}
+
+const browseLocalPath = async (mode) => {
+  browsingPath.value = mode
+  try {
+    const res = await externalApi.browsePath(mode, importForm.path)
+    if (res && !res.cancelled && res.path) {
+      importForm.path = res.path
+    }
+  } catch (err) {
+    ElMessage.error(err.message || '无法打开系统选择框，请手动输入路径')
+  } finally {
+    browsingPath.value = ''
+  }
 }
 
 const submitImportJson = async () => {
