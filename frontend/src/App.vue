@@ -157,6 +157,38 @@
           </div>
         </div>
 
+        <!-- 触发上下文栏：直接展示当前章节的触发地点、时机、条件等元数据 -->
+        <div
+          v-if="currentBinding && currentSource"
+          style="display: flex; align-items: center; gap: 8px; padding: 6px 14px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; flex-wrap: wrap; font-size: 12px"
+        >
+          <span style="color: #64748b; font-weight: 600; flex-shrink: 0">触发上下文：</span>
+          <el-tag
+            v-for="chip in currentContextChips"
+            :key="chip.key"
+            size="small"
+            :type="chip.priority ? 'primary' : 'info'"
+            effect="plain"
+            :title="chip.tooltip"
+            style="cursor: pointer"
+            @click="openChapterMetaDialog"
+          >
+            {{ chip.label }}：{{ chip.value }}
+          </el-tag>
+          <span v-if="!currentContextChips.length" style="color: #94a3b8">
+            暂无触发地点 / 时机字段，点击右侧可添加
+          </span>
+          <el-button
+            size="small"
+            type="primary"
+            link
+            style="margin-left: auto"
+            @click="openChapterMetaDialog"
+          >
+            编辑触发条件 / 表头
+          </el-button>
+        </div>
+
         <FlowCanvas ref="canvas"
           :nodes="nodes"
           :edges="edges"
@@ -532,11 +564,11 @@
       </template>
     </el-dialog>
 
-    <!-- 章节引用代码与自定义表头弹窗 -->
-    <el-dialog v-model="metaDialogVisible" title="章节引用代码与表头配置" width="540px">
+    <!-- 章节引用代码与触发上下文 / 表头弹窗 -->
+    <el-dialog v-model="metaDialogVisible" title="章节触发上下文与表头配置" width="640px">
       <el-form :model="metaForm" label-width="100px" size="small">
         <el-form-item label="引用代码 (id)">
-          <el-input v-model="metaForm.itemKey" placeholder="如 tower_001_pre / day_discovery_01" />
+          <el-input v-model="metaForm.itemKey" placeholder="如 event_001 / ch01_intro" />
         </el-form-item>
         <el-form-item label="章节标题">
           <el-input v-model="metaForm.title" />
@@ -544,8 +576,57 @@
         <el-form-item label="剧情梗概">
           <el-input v-model="metaForm.summary" type="textarea" :rows="2" />
         </el-form-item>
-        <el-form-item label="附加表头 JSON">
-          <el-input v-model="metaForm.customHeadersJson" type="textarea" :rows="8" style="font-family: monospace" />
+        <el-form-item label="触发与表头">
+          <div style="width: 100%">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+              <el-radio-group :model-value="metaEditorMode" size="small" @update:model-value="switchMetaEditorMode">
+                <el-radio-button value="table">可视化字段表</el-radio-button>
+                <el-radio-button value="json">JSON 源码</el-radio-button>
+              </el-radio-group>
+              <el-button v-if="metaEditorMode === 'table'" size="small" type="primary" plain @click="addMetaHeaderRow">
+                + 新增字段
+              </el-button>
+            </div>
+
+            <div
+              v-if="metaEditorMode === 'table'"
+              style="max-height: 280px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px"
+            >
+              <div
+                v-if="!metaHeaderRows.length"
+                style="text-align: center; color: #94a3b8; padding: 20px 0; font-size: 12px"
+              >
+                暂无表头字段，点右上角「+ 新增字段」添加地点、时机、触发条件等字段
+              </div>
+              <div
+                v-for="(row, idx) in metaHeaderRows"
+                :key="idx"
+                style="display: grid; grid-template-columns: 140px 88px 1fr 48px; gap: 6px; align-items: center"
+              >
+                <el-input v-model="row.key" size="small" placeholder="字段名 如 floor" />
+                <el-select v-model="row.type" size="small">
+                  <el-option label="文本" value="string" />
+                  <el-option label="数字" value="number" />
+                  <el-option label="布尔" value="boolean" />
+                  <el-option label="JSON" value="json" />
+                </el-select>
+                <el-select v-if="row.type === 'boolean'" v-model="row.value" size="small">
+                  <el-option label="是 (true)" value="true" />
+                  <el-option label="否 (false)" value="false" />
+                </el-select>
+                <el-input v-else v-model="row.value" size="small" placeholder="字段值" />
+                <el-button size="small" type="danger" link @click="removeMetaHeaderRow(idx)">删除</el-button>
+              </div>
+            </div>
+
+            <el-input
+              v-else
+              v-model="metaForm.customHeadersJson"
+              type="textarea"
+              :rows="10"
+              style="font-family: monospace"
+            />
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -564,6 +645,7 @@ import {
 } from './ui.js'
 import { Delete, Share, CircleCheck, Clock, Collection, Connection, DocumentChecked, Download, Grid, Plus } from '@element-plus/icons-vue'
 import { layoutGraph, nextNodeKey } from './domain/graph.js'
+import { parseHeadersObject, extractContextChips, objectToHeaderRows, headerRowsToObject } from './domain/contextHeaders.js'
 import { ref, reactive, computed, onMounted, onUnmounted, defineAsyncComponent, nextTick } from 'vue'
 import { createWritebackQueue } from './domain/writeback.js'
 import { projectApi, chapterApi, graphApi, assetApi, externalApi } from './api/dialogueApi'
@@ -633,6 +715,8 @@ const importForm = reactive({ includeAll:false, path: '', categoryName: '', pres
 const sourceDialogVisible = ref(false)
 const sourceForm = reactive({ id: null, categoryName: '', filePath: '', autoWriteback: true, fieldMappingJson: '{}' })
 const metaDialogVisible = ref(false)
+const metaEditorMode = ref('table')
+const metaHeaderRows = ref([])
 const metaForm = reactive({ chapterId: null, itemKey: '', title: '', summary: '', customHeadersJson: '{}' })
 const writingBack = ref(false)
 const demoSync = ref(false)
@@ -896,17 +980,56 @@ const openChapterMetaDialog = () => {
   metaForm.title = currentChapter.value.title || ''
   metaForm.summary = currentChapter.value.summary || ''
   metaForm.customHeadersJson = currentBinding.value.customHeadersJson || '{}'
+  metaHeaderRows.value = objectToHeaderRows(parseHeadersObject(metaForm.customHeadersJson))
+  metaEditorMode.value = 'table'
   metaDialogVisible.value = true
+}
+
+const switchMetaEditorMode = (nextMode) => {
+  if (nextMode === metaEditorMode.value) return
+  if (nextMode === 'json') {
+    try {
+      const obj = headerRowsToObject(metaHeaderRows.value)
+      metaForm.customHeadersJson = JSON.stringify(obj, null, 2)
+      metaEditorMode.value = 'json'
+    } catch (err) {
+      ElMessage.warning(err.message || '请先修正表格字段')
+    }
+  } else {
+    try {
+      const parsed = JSON.parse(metaForm.customHeadersJson || '{}')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('附加表头必须是 JSON 对象')
+      }
+      metaHeaderRows.value = objectToHeaderRows(parsed)
+      metaEditorMode.value = 'table'
+    } catch (err) {
+      ElMessage.warning(err.message || 'JSON 格式有误，无法切换为表格视图')
+    }
+  }
+}
+
+const addMetaHeaderRow = () => {
+  metaHeaderRows.value.push({ key: '', type: 'string', value: '' })
+}
+
+const removeMetaHeaderRow = (idx) => {
+  metaHeaderRows.value.splice(idx, 1)
 }
 
 const submitChapterMeta = async () => {
   if (!metaForm.itemKey.trim()) return ElMessage.warning('引用代码不能为空')
   try {
+    let headersJson = metaForm.customHeadersJson
+    if (metaEditorMode.value === 'table') {
+      headersJson = JSON.stringify(headerRowsToObject(metaHeaderRows.value), null, 2)
+      metaForm.customHeadersJson = headersJson
+    }
     const res = await externalApi.updateChapterMeta(metaForm.chapterId, {
       itemKey: metaForm.itemKey.trim(),
       title: metaForm.title.trim(),
       summary: metaForm.summary,
-      customHeadersJson: metaForm.customHeadersJson
+      customHeadersJson: headersJson
     })
     const chIdx = chapters.value.findIndex((c) => c.id === res.chapter.id)
     if (chIdx >= 0) chapters.value[chIdx] = res.chapter
@@ -929,6 +1052,7 @@ const submitChapterMeta = async () => {
 
 const currentProject = computed(() => projects.value.find((p) => p.id === currentProjectId.value))
 const currentChapter = computed(() => chapters.value.find((c) => c.id === currentChapterId.value))
+const currentContextChips = computed(() => extractContextChips(currentBinding.value?.customHeadersJson || '{}'))
 const selectedNode = computed(() => nodes.value.find((n) => n.id === selectedNodeId.value) || null)
 const selectedNodeOutgoingEdges = computed(() =>
   edges.value.filter((e) => e.sourceNodeId === selectedNodeId.value)
