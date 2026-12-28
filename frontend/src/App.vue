@@ -389,21 +389,16 @@
         </el-form-item>
         <el-form-item v-if="!demoSync" label="目录全选">
           <el-switch v-model="importForm.includeAll" />
-          <span>开启后导入当前目录全部 JSON / CSV。默认优先导入五种剧情预设。</span>
+          <span>开启后导入当前目录全部 JSON / CSV；关闭时仅导入自动识别的标准剧情文件。</span>
         </el-form-item>
         <el-form-item label="自定义分类名">
           <el-input v-model="importForm.categoryName" placeholder="留空则按文件名自动命名（导入目录时每个文件一个分类）" />
         </el-form-item>
-        <el-form-item label="格式预设">
+        <el-form-item label="数据格式">
           <el-select v-model="importForm.presetType" style="width: 100%">
             <el-option label="自动识别（JSON / CSV 推荐）" value="auto" />
-            <el-option label="策划 CSV 对话表 (csv_table)" value="csv_table" />
-            <el-option label="guaji 白天事件 (day_events)" value="guaji_day" />
-            <el-option label="guaji 夜晚篝火 (night_events)" value="guaji_night" />
-            <el-option label="guaji 试炼之塔 AVG (tower_events)" value="guaji_tower" />
-            <el-option label="guaji 多结局 (endings)" value="guaji_endings" />
-            <el-option label="guaji 桌宠台词池 (narrator_pet_lines)" value="guaji_pet_lines" />
-            <el-option label="通用 JSON 数组 (generic)" value="generic" />
+            <el-option label="CSV 表格对话 (csv_table)" value="csv_table" />
+            <el-option label="通用 JSON 结构 (generic)" value="generic" />
           </el-select>
         </el-form-item>
       </el-form>
