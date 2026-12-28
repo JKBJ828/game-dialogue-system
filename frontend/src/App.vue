@@ -382,11 +382,8 @@
         <el-form-item :label="demoSync ? '示例文件名' : '本机路径'">
           <el-input v-model="importForm.path" placeholder="输入本机文件夹路径，或单个 .json / .csv 文件路径" />
           <div v-if="!demoSync" style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap">
-            <el-button size="small" plain :loading="browsingPath === 'directory'" :disabled="Boolean(browsingPath)" @click="browseLocalPath('directory')">
-              选择文件夹
-            </el-button>
-            <el-button size="small" plain :loading="browsingPath === 'file'" :disabled="Boolean(browsingPath)" @click="browseLocalPath('file')">
-              选择文件
+            <el-button size="small" plain @click="openFsBrowser">
+              浏览本机文件夹 / 文件
             </el-button>
           </div>
         </el-form-item>
@@ -413,6 +410,104 @@
       <template #footer>
         <el-button @click="importDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="importingJson" @click="submitImportJson">导入并生成分类</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 网页内置本机目录 / 文件浏览弹窗（零命令行、跨平台） -->
+    <el-dialog v-model="fsDialogVisible" title="浏览本机文件夹或 JSON / CSV 文件" width="620px" append-to-body>
+      <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px">
+        <el-button size="small" plain :disabled="fsState.parentPath === null || fsState.loading" @click="loadFsDirectory(fsState.parentPath)">
+          返回上一级
+        </el-button>
+        <el-button
+          v-for="root in fsState.roots"
+          :key="root"
+          size="small"
+          :type="fsState.currentPath.startsWith(root) ? 'primary' : ''"
+          plain
+          @click="loadFsDirectory(root)"
+        >
+          {{ root }}
+        </el-button>
+      </div>
+      <div style="display: flex; gap: 6px; margin-bottom: 10px">
+        <el-input
+          v-model="fsState.addressInput"
+          size="small"
+          placeholder="当前目录（可输入路径后按回车跳转）"
+          @keyup.enter="loadFsDirectory(fsState.addressInput)"
+        />
+        <el-button size="small" @click="loadFsDirectory(fsState.addressInput)">跳转</el-button>
+      </div>
+      <div
+        style="height: 300px; overflow-y: auto; border: 1px solid #dcdfe6; border-radius: 6px; padding: 4px"
+      >
+        <div
+          v-if="fsState.loading"
+          style="padding: 40px 16px; text-align: center; color: #909399; font-size: 13px"
+        >
+          正在读取目录...
+        </div>
+        <div
+          v-else-if="!fsState.entries.length"
+          style="padding: 40px 16px; text-align: center; color: #909399; font-size: 13px"
+        >
+          该目录下暂无子文件夹或 .json / .csv 文件
+        </div>
+        <div
+          v-else
+          v-for="item in fsState.entries"
+          :key="item.path"
+          @click="fsState.selectedPath = item.path"
+          @dblclick="onFsEntryDblClick(item)"
+          :style="{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 10px',
+            borderRadius: '4px',
+            cursor: 'pointer',
+            fontSize: '13px',
+            backgroundColor: fsState.selectedPath === item.path ? '#ecf5ff' : 'transparent',
+            color: fsState.selectedPath === item.path ? '#409eff' : '#303133'
+          }"
+        >
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+            {{ item.isDirectory ? '📁' : '📄' }} {{ item.name }}
+          </span>
+          <span style="display: flex; align-items: center; gap: 8px; flex-shrink: 0; color: #909399; font-size: 12px">
+            <span v-if="!item.isDirectory">{{ formatFsSize(item.size) }}</span>
+            <el-button
+              v-if="item.isDirectory"
+              size="small"
+              link
+              type="primary"
+              @click.stop="loadFsDirectory(item.path)"
+            >
+              进入
+            </el-button>
+          </span>
+        </div>
+      </div>
+      <div style="margin-top: 10px; font-size: 12px; color: #606266; word-break: break-all">
+        当前将选定：<strong>{{ fsState.selectedPath || fsState.currentPath || '（请先进入目录或点选条目）' }}</strong>
+      </div>
+      <template #footer>
+        <el-button @click="fsDialogVisible = false">取消</el-button>
+        <el-button
+          v-if="fsState.currentPath"
+          plain
+          @click="confirmFsSelection(fsState.currentPath)"
+        >
+          选定当前目录
+        </el-button>
+        <el-button
+          type="primary"
+          :disabled="!fsState.selectedPath && !fsState.currentPath"
+          @click="confirmFsSelection(fsState.selectedPath || fsState.currentPath)"
+        >
+          确认选择
+        </el-button>
       </template>
     </el-dialog>
 
@@ -529,7 +624,16 @@ const externalBindings = ref([])
 const collapsedCategories = ref(new Set())
 const importDialogVisible = ref(false)
 const importingJson = ref(false)
-const browsingPath = ref('')
+const fsDialogVisible = ref(false)
+const fsState = reactive({
+  loading: false,
+  roots: [],
+  currentPath: '',
+  parentPath: null,
+  addressInput: '',
+  selectedPath: '',
+  entries: []
+})
 const importForm = reactive({ includeAll:false, path: '', categoryName: '', presetType: 'auto' })
 const sourceDialogVisible = ref(false)
 const sourceForm = reactive({ id: null, categoryName: '', filePath: '', autoWriteback: true, fieldMappingJson: '{}' })
@@ -663,18 +767,46 @@ const openImportDialog = () => {
   importDialogVisible.value = true
 }
 
-const browseLocalPath = async (mode) => {
-  browsingPath.value = mode
+const loadFsDirectory = async (targetPath = '') => {
+  fsState.loading = true
   try {
-    const res = await externalApi.browsePath(mode, importForm.path)
-    if (res && !res.cancelled && res.path) {
-      importForm.path = res.path
-    }
+    const data = await externalApi.listFs(targetPath || '')
+    fsState.roots = data.roots || []
+    fsState.currentPath = data.currentPath || ''
+    fsState.parentPath = data.parentPath ?? null
+    fsState.addressInput = fsState.currentPath
+    fsState.selectedPath = ''
+    fsState.entries = data.entries || []
   } catch (err) {
-    ElMessage.error(err.message || '无法打开系统选择框，请手动输入路径')
+    ElMessage.error(err.message || '无法读取目录')
   } finally {
-    browsingPath.value = ''
+    fsState.loading = false
   }
+}
+
+const openFsBrowser = async () => {
+  fsDialogVisible.value = true
+  await loadFsDirectory(importForm.path || '')
+}
+
+const onFsEntryDblClick = (item) => {
+  if (item.isDirectory) {
+    loadFsDirectory(item.path)
+  } else {
+    confirmFsSelection(item.path)
+  }
+}
+
+const confirmFsSelection = (chosenPath) => {
+  if (!chosenPath) return
+  importForm.path = chosenPath
+  fsDialogVisible.value = false
+}
+
+const formatFsSize = (bytes) => {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 const submitImportJson = async () => {

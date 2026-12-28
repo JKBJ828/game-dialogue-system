@@ -70,8 +70,7 @@ export const assetApi = {
 }
 
 export const externalApi = {
-  browsePath: (mode = 'directory', initialPath = '') =>
-    http.post('/external/browse-path', { mode, initialPath }, { timeout: 120000 }),
+  listFs: (path = '') => http.get('/external/fs-list', { params: { path } }),
   listBindings: (projectId) => http.get(`/external/projects/${projectId}`),
   importJson: (projectId, data) => http.post(`/external/projects/${projectId}/import`, data),
   reimportSource: (sourceId) => http.post(`/external/sources/${sourceId}/reimport`),
