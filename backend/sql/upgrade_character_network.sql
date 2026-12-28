@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS character_network (
+    project_id BIGINT NOT NULL PRIMARY KEY,
+    graph_json MEDIUMTEXT NOT NULL COMMENT '角色位置、无向连线及修订号',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_network_project FOREIGN KEY (project_id) REFERENCES sys_project(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='项目角色关系网';
