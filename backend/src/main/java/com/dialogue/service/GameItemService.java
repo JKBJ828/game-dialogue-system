@@ -154,8 +154,9 @@ public class GameItemService {
         if (!StringUtils.hasText(draft.getItemCode())) {
             draft.setItemCode(existing.getItemCode());
         }
-        // 已绑定外部文件的条目默认保持原文件路径与定位元数据
+        // 已绑定外部文件的条目锁定编码、文件路径与定位元数据，防止主表与商店表引用失配
         if (StringUtils.hasText(existing.getSourceFile())) {
+            draft.setItemCode(existing.getItemCode());
             draft.setSourceFile(existing.getSourceFile());
             draft.setSourceMetaJson(existing.getSourceMetaJson());
             draft.setShopSourceFile(existing.getShopSourceFile());
@@ -1069,7 +1070,7 @@ public class GameItemService {
 
         ensureBackupOnce(file);
         String patched = JsonSourceEditor.render(MAPPER, source, before, after);
-        Files.writeString(file, hadBom ? "\uFEFF" + patched : patched, StandardCharsets.UTF_8);
+        atomicWriteString(file, hadBom ? "\uFEFF" + patched : patched);
         return true;
     }
 
@@ -1094,7 +1095,7 @@ public class GameItemService {
 
         ensureBackupOnce(shopFile);
         String patched = JsonSourceEditor.render(MAPPER, source, before, after);
-        Files.writeString(shopFile, hadBom ? "\uFEFF" + patched : patched, StandardCharsets.UTF_8);
+        atomicWriteString(shopFile, hadBom ? "\uFEFF" + patched : patched);
         return true;
     }
 
@@ -1105,13 +1106,16 @@ public class GameItemService {
         List<List<String>> rows = parseCsvRows(stripBom(raw));
         if (rows.size() < 2) return false;
 
-        int codeCol = meta.path("codeCol").asInt(0);
-        int nameCol = meta.path("nameCol").asInt(1);
-        int descCol = meta.path("descCol").asInt(-1);
-        int flavorCol = meta.path("flavorCol").asInt(-1);
+        // 写回前按当前表头重新核验列下标，防止外部调整列顺序后误覆写数值列
+        List<String> headers = rows.get(0).stream().map(String::trim).toList();
+        int codeCol = findCsvCol(headers, List.of("id", "item_id", "item_code", "code", "编码", "道具id", "道具编码"));
+        int nameCol = findCsvCol(headers, List.of("name", "item_name", "名称", "道具名", "道具定名", "定名"));
+        Assert.isTrue(codeCol >= 0 && nameCol >= 0, "CSV 表头缺少编码或名称列，已拒绝写回以保护原文件");
+        int descCol = findCsvCol(headers, List.of("description", "desc", "说明", "道具说明", "功能说明", "描述"));
+        int flavorCol = findCsvCol(headers, List.of("flavor_text", "lore", "风味寄语", "寄语", "剧情说明", "风味文案"));
         String matchVal = meta.path("matchValue").asText(item.getItemCode());
 
-        boolean modified = false;
+        int matched = 0;
         for (int r = 1; r < rows.size(); r++) {
             List<String> row = new ArrayList<>(rows.get(r));
             if (matchVal.equals(csvCell(row, codeCol).trim())) {
@@ -1119,10 +1123,10 @@ public class GameItemService {
                 if (descCol >= 0) setCsvCell(row, descCol, item.getDescription() == null ? "" : item.getDescription());
                 if (flavorCol >= 0) setCsvCell(row, flavorCol, item.getFlavorText() == null ? "" : item.getFlavorText());
                 rows.set(r, row);
-                modified = true;
+                matched++;
             }
         }
-        if (!modified) return false;
+        Assert.isTrue(matched == 1, "CSV 中匹配到 " + matched + " 条编码 " + matchVal + "（要求唯一），已拒绝写回");
 
         String rendered = rows.stream()
                 .map(cols -> cols.stream().map(this::escapeCsvCell).collect(Collectors.joining(",")))
@@ -1130,11 +1134,24 @@ public class GameItemService {
         if (stripBom(raw).equals(rendered)) return false;
 
         ensureBackupOnce(file);
-        Files.writeString(file, hadBom ? "\uFEFF" + rendered : rendered, StandardCharsets.UTF_8);
+        atomicWriteString(file, hadBom ? "\uFEFF" + rendered : rendered);
         return true;
     }
 
+    private void atomicWriteString(Path target, String content) throws IOException {
+        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp." + UUID.randomUUID());
+        Files.writeString(tmp, content, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
     private void appendNewItemToBoundJson(GameItem draft) throws IOException {
+        Assert.isTrue(!"stamp".equals(draft.getCategory()), "纪念印章/商城特权暂不支持追加写入 items.json");
         String dataDir = detectBoundDataDir(draft.getProjectId());
         Assert.hasText(dataDir, "当前项目未绑定游戏数据目录，无法追加到外部文件");
         Path dir = Path.of(dataDir);
@@ -1259,6 +1276,7 @@ public class GameItemService {
         Assert.isTrue(item.getSubCategory().length() <= 60, "子分类长度不能超过 60 个字符");
         Assert.isTrue(item.getDescription().length() <= 5000, "功能说明长度不能超过 5000 个字符");
         Assert.isTrue(item.getFlavorText().length() <= 5000, "风味寄语长度不能超过 5000 个字符");
+        Assert.isTrue(item.getShopFlavorText().length() <= 2000, "商店寄语长度不能超过 2000 个字符");
         Assert.isTrue(item.getNoteTags().length() <= 5000, "策划备注长度不能超过 5000 个字符");
 
         boolean dupCode = itemMapper.exists(new LambdaQueryWrapper<GameItem>()
@@ -1290,9 +1308,17 @@ public class GameItemService {
     private void decorateFlags(GameItem item) {
         if (item == null) return;
         item.setHasCustomIcon(StringUtils.hasText(item.getIconVersion()));
-        item.setHasFileIcon(StringUtils.hasText(item.getIconPath()) && Files.isRegularFile(Path.of(item.getIconPath())));
-        item.setHasIllustration(StringUtils.hasText(item.getIllustrationPath())
-                && Files.isRegularFile(Path.of(item.getIllustrationPath())));
+        try {
+            item.setHasFileIcon(StringUtils.hasText(item.getIconPath()) && Files.isRegularFile(Path.of(item.getIconPath())));
+        } catch (Exception ignored) {
+            item.setHasFileIcon(false);
+        }
+        try {
+            item.setHasIllustration(StringUtils.hasText(item.getIllustrationPath())
+                    && Files.isRegularFile(Path.of(item.getIllustrationPath())));
+        } catch (Exception ignored) {
+            item.setHasIllustration(false);
+        }
     }
 
     private String resolveAssetImage(Path dataDir, String relUnderAssets) {

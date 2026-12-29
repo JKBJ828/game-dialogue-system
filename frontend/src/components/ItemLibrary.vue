@@ -241,20 +241,13 @@
               <label class="rm-field span-2">
                 <span>
                   道具编码 (ID) <em>*</em>
-                  <button
-                    v-if="!creating && currentItem?.sourceFile"
-                    type="button"
-                    class="rm-unlock-btn"
-                    @click="unlockCodeEdit = !unlockCodeEdit"
-                  >
-                    {{ unlockCodeEdit ? '锁定ID' : '解锁修改' }}
-                  </button>
+                  <small v-if="!creating && currentItem?.sourceFile">已绑定外部文件（锁定）</small>
                 </span>
                 <el-input
                   v-model="draft.itemCode"
                   size="small"
                   maxlength="100"
-                  :disabled="!creating && !!currentItem?.sourceFile && !unlockCodeEdit"
+                  :disabled="!creating && !!currentItem?.sourceFile"
                   placeholder="如 traveler_sword"
                 />
               </label>
@@ -535,7 +528,7 @@ const sourceFilter = ref('')
 const selectedId = ref(null)
 const creating = ref(false)
 const unlockCodeEdit = ref(false)
-const autoReplaceOnSave = ref(true)
+const autoReplaceOnSave = ref(false)
 
 const saving = ref(false)
 const writingBack = ref(false)
