@@ -54,7 +54,28 @@
           <summary>查看{{ form.speaker }}的角色立绘</summary>
           <img :src="imageSrc(speakerCard, 'sprite')" :alt="form.speaker + '的角色立绘'" />
         </details>
-        <el-form-item :label="`台词内容 (${Array.from(form.content || '').length} 字)`">
+        <el-form-item>
+          <template #label>
+            <div class="content-label-row">
+              <span>台词内容 ({{ Array.from(form.content || '').length }} 字)</span>
+              <el-select
+                v-if="items.length"
+                :model-value="null"
+                filterable
+                size="small"
+                placeholder="+ 插入道具"
+                class="quick-item-select"
+                @change="insertItemToContent"
+              >
+                <el-option
+                  v-for="it in items"
+                  :key="it.id"
+                  :label="`${it.name} (${it.itemCode})`"
+                  :value="it.id"
+                />
+              </el-select>
+            </div>
+          </template>
           <el-input
             v-model="form.content"
             type="textarea"
@@ -108,6 +129,22 @@
             style="margin-top: 4px"
             @change="conditionExpr => emit('update-edge', edge, { conditionExpr })"
           />
+          <el-select
+            v-if="items.length && findTargetKey(edge)"
+            :model-value="null"
+            filterable
+            size="small"
+            placeholder="+ 快捷填入持有道具条件 (has_item)"
+            style="width: 100%; margin-top: 4px"
+            @change="itemId => applyItemCondition(edge, itemId)"
+          >
+            <el-option
+              v-for="it in items"
+              :key="it.id"
+              :label="`持有【${it.name}】(${it.itemCode})`"
+              :value="it.id"
+            />
+          </el-select>
         </div>
       </div>
 
@@ -148,12 +185,14 @@ import {
 } from '../ui.js'
 import { reactive, watch, computed } from 'vue'
 import { imageSrc } from '../domain/characterImages.js'
+import { formatItemInsertion } from '../domain/itemDatabase.js'
 
 const props = defineProps({
   node: { type: Object, default: null },
   allNodes: { type: Array, default: () => [] },
   outgoingEdges: { type: Array, default: () => [] },
-  characters: { type: Array, default: () => [] }
+  characters: { type: Array, default: () => [] },
+  items: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['save-node', 'delete-node', 'add-edge', 'update-edge', 'delete-edge'])
@@ -212,6 +251,20 @@ const findTargetKey = (edge) => {
 
 const saveNode = () => {
   emit('save-node', { ...form })
+}
+
+const insertItemToContent = (itemId) => {
+  const target = props.items.find((x) => x.id === itemId)
+  if (!target) return
+  form.content = (form.content || '') + formatItemInsertion(target, 'bracket')
+}
+
+const applyItemCondition = (edge, itemId) => {
+  const target = props.items.find((x) => x.id === itemId)
+  if (!target) return
+  const expr = formatItemInsertion(target, 'condition')
+  drafts[edge.id].conditionExpr = expr
+  emit('update-edge', edge, { conditionExpr: expr })
 }
 
 const addEdge = () => {
@@ -309,4 +362,6 @@ const addEdge = () => {
 .speaker-art { margin:0 0 12px; color:#3563ad; font-size:13px; }
 .speaker-art summary { cursor:pointer; }
 .speaker-art img { width:100%;max-height:320px;object-fit:contain;margin-top:8px; }
+.content-label-row { display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 6px; }
+.quick-item-select { width: 112px; }
 </style>

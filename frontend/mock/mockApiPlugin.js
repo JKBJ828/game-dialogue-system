@@ -30,6 +30,9 @@ export function mockApiPlugin() {
       { id: 2, projectId: 1, term: '星象罗盘', aliases: '星盘,导航仪', category: '道具', definition: '主角林夜随身携带的遗物，可感应附近星核碎片的空间波动。' },
       { id: 3, projectId: 1, term: '遗迹探索协会', aliases: '考古会,探索团', category: '组织', definition: '由帝国学者与冒险者组成的民间学术组织，致力于发掘古代文明。' }
     ],
+    items: [
+      { id: 1, projectId: 1, itemCode: 'compass', name: '星象罗盘', aliases: '星盘', category: 'key_item', subCategory: '剧情关键道具', description: '感应星核碎片空间波动的古代遗物。', flavorText: '表盘上的指针总是指向沉没神殿深处。', noteTags: '<第一章关键道具>', lastSyncStatus: 'LOCAL' }
+    ],
     sensitiveWords: [
       { id: 1, word: '暴力血腥', level: 'HIGH', category: '违禁', replacement: '激烈战斗' },
       { id: 2, word: '赌博', level: 'HIGH', category: '违禁', replacement: '博弈' },
@@ -700,6 +703,28 @@ export function mockApiPlugin() {
         if ((m = path.match(/^\/api\/sensitive-words\/(\d+)$/)) && method === 'DELETE') {
           db.sensitiveWords = db.sensitiveWords.filter((s) => s.id !== Number(m[1]))
           return send(res, null)
+        }
+        if (path === '/api/items' && method === 'GET') {
+          const pid = Number(urlObj.searchParams.get('projectId'))
+          return send(res, { items: db.items.filter((x) => x.projectId === pid), detectedDataDir: '' })
+        }
+        if (path === '/api/items' && method === 'POST') {
+          const item = { ...body, id: nextId(), lastSyncStatus: 'LOCAL', lastSyncMessage: '演示模式已保存' }
+          db.items.push(item)
+          return send(res, item)
+        }
+        if ((m = path.match(/^\/api\/items\/(\d+)$/)) && method === 'PUT') {
+          const target = db.items.find((x) => x.id === Number(m[1]))
+          if (!target) return send(res, null, 404, '未找到道具')
+          Object.assign(target, body, { id: target.id })
+          return send(res, target)
+        }
+        if ((m = path.match(/^\/api\/items\/(\d+)$/)) && method === 'DELETE') {
+          db.items = db.items.filter((x) => x.id !== Number(m[1]))
+          return send(res, null)
+        }
+        if ((m = path.match(/^\/api\/items\/(\d+)\/references$/)) && method === 'GET') {
+          return send(res, [])
         }
 
         return next()

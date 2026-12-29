@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.dialogue.entity.DialogueChapter;
 import com.dialogue.entity.DialogueNode;
 import com.dialogue.entity.GameGlossary;
+import com.dialogue.entity.GameItem;
 import com.dialogue.entity.SensitiveWord;
 import com.dialogue.mapper.DialogueChapterMapper;
 import com.dialogue.mapper.DialogueNodeMapper;
 import com.dialogue.mapper.GameGlossaryMapper;
+import com.dialogue.mapper.GameItemMapper;
 import com.dialogue.mapper.SensitiveWordMapper;
 import com.dialogue.vo.TextAuditVO;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +29,7 @@ public class TextAuditService {
     private final DialogueNodeMapper nodeMapper;
     private final SensitiveWordMapper sensitiveWordMapper;
     private final GameGlossaryMapper glossaryMapper;
+    private final GameItemMapper itemMapper;
 
     public TextAuditVO auditChapter(Long chapterId, int charLimit) {
         DialogueChapter chapter = chapterMapper.selectById(chapterId);
@@ -39,6 +42,7 @@ public class TextAuditService {
         List<SensitiveWord> sensitiveWords = sensitiveWordMapper.selectList(null);
         List<GameGlossary> glossaries = glossaryMapper.selectList(
                 new LambdaQueryWrapper<GameGlossary>().eq(GameGlossary::getProjectId, chapter.getProjectId()));
+        List<GameItem> gameItems = itemMapper.listWithoutBlob(chapter.getProjectId());
 
         TextAuditVO vo = new TextAuditVO();
         vo.setChapterId(chapterId);
@@ -81,6 +85,20 @@ public class TextAuditService {
                         if (!trimmed.isEmpty() && content.contains(trimmed)) {
                             vo.getGlossaryWarnings().add(new TextAuditVO.GlossaryWarning(
                                     node.getId(), node.getNodeKey(), trimmed, g.getTerm()));
+                        }
+                    }
+                }
+            }
+
+            // 道具曾用名/别称一致性检测（联动道具图鉴库）
+            for (GameItem gi : gameItems) {
+                if (StringUtils.hasText(gi.getAliases())) {
+                    String[] aliases = gi.getAliases().split("[,，]");
+                    for (String alias : aliases) {
+                        String trimmed = alias.trim();
+                        if (!trimmed.isEmpty() && !trimmed.equals(gi.getName()) && content.contains(trimmed)) {
+                            vo.getGlossaryWarnings().add(new TextAuditVO.GlossaryWarning(
+                                    node.getId(), node.getNodeKey(), trimmed, gi.getName() + "（标准道具定名）"));
                         }
                     }
                 }

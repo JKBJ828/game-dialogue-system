@@ -12,8 +12,10 @@ import com.dialogue.mapper.DialogueChapterMapper;
 import com.dialogue.mapper.ProjectMapper;
 import com.dialogue.mapper.GameCharacterMapper;
 import com.dialogue.mapper.GameGlossaryMapper;
+import com.dialogue.mapper.GameItemMapper;
 import com.dialogue.entity.GameCharacter;
 import com.dialogue.entity.GameGlossary;
+import com.dialogue.entity.GameItem;
 import com.dialogue.service.GraphWriteService;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +40,7 @@ public class ProjectController {
 
     private final GameCharacterMapper characters;
     private final GameGlossaryMapper glossaries;
+    private final GameItemMapper items;
 
     @GetMapping
     public Result<List<Project>> list() {
@@ -69,10 +72,12 @@ public class ProjectController {
         var chapters = new LambdaQueryWrapper<DialogueChapter>().eq(DialogueChapter::getProjectId, id);
         var people = new LambdaQueryWrapper<GameCharacter>().eq(GameCharacter::getProjectId, id);
         var terms = new LambdaQueryWrapper<GameGlossary>().eq(GameGlossary::getProjectId, id);
+        var itemQuery = new LambdaQueryWrapper<GameItem>().eq(GameItem::getProjectId, id);
         var sourceQuery = new LambdaQueryWrapper<ExtDataSource>().eq(ExtDataSource::getProjectId, id);
         // 保留旧接口的非空保护。仅在工作台确认整项删除后才传入 cascade=true。
-        if (!cascade && (chapterMapper.exists(chapters) || characters.exists(people) || glossaries.exists(terms) || sources.exists(sourceQuery))) {
-            return Result.fail(409, "项目仍有章节、角色、术语或外部数据源，请先处理关联数据");
+        if (!cascade && (chapterMapper.exists(chapters) || characters.exists(people) || glossaries.exists(terms)
+                || items.exists(itemQuery) || sources.exists(sourceQuery))) {
+            return Result.fail(409, "项目仍有章节、角色、道具、术语或外部数据源，请先处理关联数据");
         }
         if (cascade) {
             for (DialogueChapter chapter : chapterMapper.selectList(chapters
@@ -87,6 +92,7 @@ public class ProjectController {
             }
             characters.delete(people);
             glossaries.delete(terms);
+            items.delete(itemQuery);
         }
         // character_network 通过项目外键级联删除，全局敏感词保留。
         projectMapper.deleteById(id);

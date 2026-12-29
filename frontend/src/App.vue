@@ -13,7 +13,10 @@
         <a v-if="currentProjectId" class="network-entry" :href="'#/relationships/' + currentProjectId">
           <el-icon><Share /></el-icon>角色关系网
         </a>
-        <el-button size="small" type="info" plain :disabled="!currentProjectId" @click="assetDialogVisible = true">
+        <el-button size="small" type="primary" plain :disabled="!currentProjectId" @click="openAssetDialog('items')">
+          <el-icon><Collection /></el-icon>&nbsp;道具图鉴库 ({{ gameItems.length }})
+        </el-button>
+        <el-button size="small" type="info" plain :disabled="!currentProjectId" @click="openAssetDialog('characters')">
           <el-icon><Collection /></el-icon>&nbsp;角色与术语库
         </el-button>
         <el-button size="small" type="warning" plain @click="openAuditDialog" :disabled="!currentChapterId">
@@ -209,6 +212,7 @@
         :all-nodes="nodes"
         :outgoing-edges="selectedNodeOutgoingEdges"
         :characters="characters"
+        :items="gameItems"
         @save-node="onSaveNode"
         @delete-node="onDeleteNode"
         @add-edge="onCreateEdge"
@@ -222,7 +226,7 @@
       @closed="deleteTarget = null">
       <p class="delete-question">是否确定删除此项目？该动作无法撤回。</p>
       <p class="delete-target">{{ deleteTarget?.name }}（{{ deleteTarget?.code }}）</p>
-      <p class="delete-detail">该项目的章节、台词、连线、历史版本、角色及图片、关系网和术语都将一并删除。</p>
+      <p class="delete-detail">该项目的章节、台词、连线、历史版本、角色及图片、道具图鉴、关系网和术语都将一并删除。</p>
       <template #footer>
         <el-button :disabled="deletingProject" @click="deleteVisible = false">取消</el-button>
         <el-button type="danger" :loading="deletingProject" @click="confirmDeleteProject">确认删除</el-button>
@@ -397,13 +401,15 @@
       </el-timeline>
     </el-drawer>
 
-    <!-- 角色/术语/敏感词管理弹窗 -->
+    <!-- 角色/道具/术语/敏感词管理弹窗 -->
     <AssetManagerDialog
       v-model="assetDialogVisible"
+      :initial-tab="assetInitialTab"
       :project-id="currentProjectId"
       :project-name="currentProject?.name"
       :nodes="nodes"
-      @updated="loadCharacters"
+      @updated="loadWorldAssets"
+      @locate-node="locateChapterNode"
     />
 
     <!-- 导入外部 JSON/CSV 数据源弹窗 -->
@@ -670,6 +676,7 @@ const currentChapterId = ref(null)
 const nodes = ref([])
 const edges = ref([])
 const characters = ref([])
+const gameItems = ref([])
 const selectedNodeId = ref(null)
 
 // Dialogs & Drawers
@@ -679,6 +686,7 @@ const deleteTarget = ref(null)
 const deletingProject = ref(false)
 const chapterDialogVisible = ref(false)
 const assetDialogVisible = ref(false)
+const assetInitialTab = ref('characters')
 const integrityDrawerVisible = ref(false)
 const exportDialogVisible = ref(false)
 const auditDialogVisible = ref(false)
@@ -894,7 +902,12 @@ const submitImportJson = async () => {
   try {
     const res = await externalApi.importJson(currentProjectId.value, { ...importForm })
     importDialogVisible.value = false
-    if (res.importedFileCount) ElMessage.success(`已导入 ${res.importedFileCount} 个分类，共 ${res.importedChapterCount} 个章节`)
+    if (res.importedFileCount) {
+      const itemHint = res.importedItemCount ? `，同步收录 ${res.importedItemCount} 件游戏道具` : ''
+      ElMessage.success(`已导入 ${res.importedFileCount} 个分类，共 ${res.importedChapterCount} 个章节${itemHint}`)
+    } else if (res.importedItemCount) {
+      ElMessage.success(`已同步收录 ${res.importedItemCount} 件游戏道具`)
+    }
     if (res.skippedFiles?.length) ElMessage.warning(`已跳过 ${res.skippedFiles.length} 个已绑定文件。要覆盖草稿，请使用分类旁的「重导」。`)
     if (res.ignoredFiles?.length) ElMessage.warning('本次仅导入预设文件，其他文件可单独导入或开启目录全选。')
     await onProjectChange()
@@ -1086,11 +1099,41 @@ const loadProjects = async () => {
   }
 }
 
+const openAssetDialog = (tab = 'characters') => {
+  assetInitialTab.value = tab
+  assetDialogVisible.value = true
+}
+
 const loadCharacters = async () => {
   if (!currentProjectId.value) return
   const id = currentProjectId.value
   const people = await assetApi.listCharacters(id)
   if (currentProjectId.value === id) characters.value = people
+}
+
+const loadGameItems = async () => {
+  if (!currentProjectId.value) return
+  const id = currentProjectId.value
+  try {
+    const payload = await assetApi.listItems(id)
+    if (currentProjectId.value === id) gameItems.value = payload?.items || []
+  } catch {
+    if (currentProjectId.value === id) gameItems.value = []
+  }
+}
+
+const loadWorldAssets = async () => {
+  await Promise.all([loadCharacters(), loadGameItems(), currentChapterId.value ? selectChapter(currentChapterId.value) : Promise.resolve()])
+}
+
+const locateChapterNode = async ({ chapterId, nodeId }) => {
+  if (!chapterId) return
+  if (currentChapterId.value !== chapterId) {
+    await selectChapter(chapterId)
+  }
+  if (nodeId) {
+    selectedNodeId.value = nodeId
+  }
 }
 
 const onProjectChange = async () => {
@@ -1102,19 +1145,22 @@ const onProjectChange = async () => {
   integrityReport.value = null
   auditReport.value = null
   characters.value = []
+  gameItems.value = []
   currentChapterId.value = null
   nodes.value = []
   edges.value = []
   chapters.value = []
   selectedNodeId.value = null
   if (!project) return
-  const [people, list] = await Promise.all([
+  const [people, list, itemPayload] = await Promise.all([
     assetApi.listCharacters(project),
     chapterApi.list(project),
+    assetApi.listItems(project).catch(() => ({ items: [] })),
     loadExternalBindings(project)
   ])
   if (currentProjectId.value !== project) return
   characters.value = people
+  gameItems.value = itemPayload?.items || []
   chapters.value = list
   if (chapters.value.length) {
     await selectChapter(chapters.value[0].id)

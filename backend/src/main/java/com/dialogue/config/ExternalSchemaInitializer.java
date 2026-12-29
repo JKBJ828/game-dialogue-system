@@ -50,6 +50,39 @@ public class ExternalSchemaInitializer {
                     )
                     """);
         }
+        if (!tableExists("game_item")) {
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS game_item (
+                        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                        project_id BIGINT NOT NULL,
+                        item_code VARCHAR(100) NOT NULL,
+                        name VARCHAR(120) NOT NULL,
+                        aliases VARCHAR(255) DEFAULT '',
+                        category VARCHAR(40) NOT NULL DEFAULT 'consumable',
+                        sub_category VARCHAR(60) DEFAULT '',
+                        description TEXT NULL,
+                        flavor_text TEXT NULL,
+                        shop_flavor_text TEXT NULL,
+                        note_tags TEXT NULL,
+                        price_gold INT NULL,
+                        stats_summary VARCHAR(500) DEFAULT '',
+                        icon_path VARCHAR(500) DEFAULT '',
+                        illustration_path VARCHAR(500) DEFAULT '',
+                        icon_version CHAR(36) NULL,
+                        icon_image MEDIUMBLOB NULL,
+                        source_file VARCHAR(500) DEFAULT '',
+                        shop_source_file VARCHAR(500) DEFAULT '',
+                        source_meta_json TEXT NULL,
+                        auto_writeback TINYINT NOT NULL DEFAULT 1,
+                        last_sync_status VARCHAR(40) DEFAULT 'LOCAL',
+                        last_sync_message VARCHAR(500) DEFAULT '',
+                        sort_order INT NOT NULL DEFAULT 2147483647,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        CONSTRAINT uk_project_item_code UNIQUE (project_id, item_code)
+                    )
+                    """);
+        }
     }
 
     private boolean tableExists(String tableName) {

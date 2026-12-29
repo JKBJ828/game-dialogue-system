@@ -1,10 +1,23 @@
 <template>
-  <el-dialog v-model="visible" title="世界书" width="min(980px, 96vw)" top="4vh" class="worldbook" destroy-on-close>
+  <el-dialog v-model="visible" title="世界书（角色 · 道具图鉴 · 术语 · 敏感词）" width="min(1080px, 96vw)" top="3vh" class="worldbook" destroy-on-close>
     <el-tabs v-model="activeTab">
       <!-- 角色库 -->
       <el-tab-pane label="角色库" name="characters">
         <CharacterLibrary :key="projectId" :people="characters" :nodes="nodes" :project-id="projectId"
           :project-name="projectName" :sorting="sorting" @reorder="reorderCharacters" @updated="refreshCharacters" />
+      </el-tab-pane>
+
+      <!-- RPG Maker 风格道具图鉴库 -->
+      <el-tab-pane :label="`道具图鉴库 (${items.length})`" name="items">
+        <ItemLibrary
+          :key="projectId"
+          :project-id="projectId"
+          :project-name="projectName"
+          :items="items"
+          :detected-data-dir="detectedDataDir"
+          @updated="refreshItems"
+          @locate-node="onLocateNode"
+        />
       </el-tab-pane>
 
       <!-- 术语库 -->
@@ -71,20 +84,24 @@ import {
 } from '../ui.js'
 import { ref, reactive, watch } from 'vue'
 import CharacterLibrary from './CharacterLibrary.vue'
+import ItemLibrary from './ItemLibrary.vue'
 import { assetApi } from '../api/dialogueApi'
 
 const props = defineProps({
   modelValue: Boolean,
+  initialTab: { type: String, default: 'characters' },
   projectId: Number,
   projectName: String,
   nodes: Array
 })
 
-const emit = defineEmits(['update:modelValue', 'updated'])
+const emit = defineEmits(['update:modelValue', 'updated', 'locate-node'])
 
 const visible = ref(false)
 const activeTab = ref('characters')
 const characters = ref([])
+const items = ref([])
+const detectedDataDir = ref('')
 const sorting = ref(false)
 const glossaries = ref([])
 const sensitiveWords = ref([])
@@ -95,10 +112,13 @@ const swForm = reactive({ word: '', level: 'MEDIUM', category: '通用', replace
 watch(() => props.modelValue, (v) => {
   visible.value = v
   if (v) {
-    activeTab.value = 'characters'
+    activeTab.value = props.initialTab || 'characters'
     characters.value = []
     loadAll()
   }
+})
+watch(() => props.initialTab, (tab) => {
+  if (visible.value && tab) activeTab.value = tab
 })
 watch(visible, (v) => emit('update:modelValue', v))
 
@@ -106,13 +126,18 @@ const loadAll = async () => {
   if (!props.projectId) return
   const project = props.projectId
   try {
-    const [people, terms, words] = await Promise.all([
-      assetApi.listCharacters(project), assetApi.listGlossaries(project), assetApi.listSensitiveWords()
+    const [people, terms, words, itemPayload] = await Promise.all([
+      assetApi.listCharacters(project),
+      assetApi.listGlossaries(project),
+      assetApi.listSensitiveWords(),
+      assetApi.listItems(project)
     ])
     if (project !== props.projectId) return
     characters.value = people
     glossaries.value = terms
     sensitiveWords.value = words
+    items.value = itemPayload?.items || []
+    detectedDataDir.value = itemPayload?.detectedDataDir || ''
   } catch (err) { ElMessage.error(err.message) }
 }
 
@@ -137,6 +162,16 @@ const reorderCharacters = async ordered => {
 const refreshCharacters = async () => {
   emit('updated')
   await loadAll()
+}
+
+const refreshItems = async () => {
+  emit('updated')
+  await loadAll()
+}
+
+const onLocateNode = (target) => {
+  visible.value = false
+  emit('locate-node', target)
 }
 
 const addGlossary = async () => {
@@ -177,11 +212,11 @@ const removeSensitiveWord = async (id) => {
 </style>
 
 <style>
-.worldbook.el-dialog { padding: 20px 24px 24px; border-radius: 15px; margin-bottom: 4vh; }
+.worldbook.el-dialog { padding: 20px 24px 24px; border-radius: 15px; margin-bottom: 3vh; }
 .worldbook .el-dialog__header { padding-bottom: 4px; }
-.worldbook .el-dialog__title { font-size: 21px; font-weight: 700; color: #192c4a; }
+.worldbook .el-dialog__title { font-size: 20px; font-weight: 700; color: #192c4a; }
 .worldbook .el-tabs__item { font-size: 15px; }
-.worldbook .el-tabs__header { margin-bottom: 14px; }
+.worldbook .el-tabs__header { margin-bottom: 12px; }
 .worldbook .el-tabs__nav-wrap::after { height: 1px; }
 .worldbook .el-tab-pane { overflow-x: auto; }
 </style>

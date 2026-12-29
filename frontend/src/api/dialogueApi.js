@@ -66,7 +66,20 @@ export const assetApi = {
   deleteGlossary: (id) => http.delete(`/glossaries/${id}`),
   listSensitiveWords: () => http.get('/sensitive-words'),
   createSensitiveWord: (data) => http.post('/sensitive-words', data),
-  deleteSensitiveWord: (id) => http.delete(`/sensitive-words/${id}`)
+  deleteSensitiveWord: (id) => http.delete(`/sensitive-words/${id}`),
+  listItems: (projectId) => http.get('/items', { params: { projectId } }),
+  createItem: (data) => http.post('/items', data),
+  updateItem: (id, data) => http.put(`/items/${id}`, data),
+  writeBackItem: (id) => http.post(`/items/${id}/writeback`),
+  deleteItem: (id) => http.delete(`/items/${id}`),
+  reorderItems: (projectId, previous, ordered) =>
+    http.put(`/projects/${projectId}/item-order`, { previous, ordered }),
+  importItems: (projectId, path = '') =>
+    http.post(`/projects/${projectId}/items/import`, path ? { path } : {}),
+  findItemReferences: (id, projectId) =>
+    http.get(`/items/${id}/references`, { params: { projectId } }),
+  replaceItemName: (projectId, oldName, newName) =>
+    http.post(`/projects/${projectId}/items/replace-name`, { oldName, newName })
 }
 
 export const externalApi = {

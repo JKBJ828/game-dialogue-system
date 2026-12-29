@@ -165,6 +165,40 @@ CREATE TABLE `chapter_version` (
     UNIQUE KEY `uk_chapter_version` (`chapter_id`, `version_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='章节版本快照表';
 
+-- 9. 游戏道具图鉴库表 (RPG Maker 风格道具定名 + 双层说明 + 无损双向同步)
+DROP TABLE IF EXISTS `game_item`;
+CREATE TABLE `game_item` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '道具ID',
+    `project_id` BIGINT NOT NULL COMMENT '所属项目ID',
+    `item_code` VARCHAR(100) NOT NULL COMMENT '道具唯一编码(程序引用ID)',
+    `name` VARCHAR(120) NOT NULL COMMENT '道具标准定名',
+    `aliases` VARCHAR(255) DEFAULT '' COMMENT '曾用名/禁用别称(逗号分隔)',
+    `category` VARCHAR(40) NOT NULL DEFAULT 'consumable' COMMENT '大类: consumable/equipment/key_item/collectible/stamp',
+    `sub_category` VARCHAR(60) DEFAULT '' COMMENT '子槽位或细类',
+    `description` TEXT NULL COMMENT '功能或外观说明',
+    `flavor_text` TEXT NULL COMMENT '世界观风味寄语/剧情说明',
+    `shop_flavor_text` TEXT NULL COMMENT '商店货架专属陈列寄语',
+    `note_tags` TEXT NULL COMMENT '策划备注与标签(<Note>)',
+    `price_gold` INT NULL COMMENT '参考价格/出售金币',
+    `stats_summary` VARCHAR(500) DEFAULT '' COMMENT '只读游戏数值摘要',
+    `icon_path` VARCHAR(500) DEFAULT '' COMMENT '外部本机图标路径',
+    `illustration_path` VARCHAR(500) DEFAULT '' COMMENT '外部本机插画路径',
+    `icon_version` CHAR(36) NULL COMMENT '自定义上传图标版本',
+    `icon_image` MEDIUMBLOB NULL COMMENT '自定义上传图标二进制',
+    `source_file` VARCHAR(500) DEFAULT '' COMMENT '绑定的外部 JSON/CSV 文件路径',
+    `shop_source_file` VARCHAR(500) DEFAULT '' COMMENT '关联的外部商店 JSON 文件路径',
+    `source_meta_json` TEXT NULL COMMENT '外部文件原位无损写回元数据',
+    `auto_writeback` TINYINT NOT NULL DEFAULT 1 COMMENT '是否自动无损写回原文件',
+    `last_sync_status` VARCHAR(40) DEFAULT 'LOCAL' COMMENT '同步状态',
+    `last_sync_message` VARCHAR(500) DEFAULT '' COMMENT '同步说明',
+    `sort_order` INT NOT NULL DEFAULT 2147483647 COMMENT '排序序号',
+    `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_project_item_code` (`project_id`, `item_code`),
+    KEY `idx_item_project_sort` (`project_id`, `sort_order`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='游戏道具图鉴库表';
+
 -- ============================================================================
 -- 初始化演示数据 (完整展示: 线性单链 + 树形分支 + 汇合剧情)
 -- ============================================================================

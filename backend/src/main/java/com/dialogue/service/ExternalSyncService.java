@@ -83,6 +83,7 @@ public class ExternalSyncService {
     private final ChapterGraphService chapterGraphService;
     private final IntegrityCheckService integrityCheckService;
     private final GraphWriteService graphWriteService;
+    private final GameItemService gameItemService;
 
     /** 查询项目下全部外部数据源分类与章节绑定 */
     public Map<String, Object> listProjectBindings(Long projectId) {
@@ -165,11 +166,25 @@ public class ExternalSyncService {
             totalChapters += r.chapterCount();
         }
 
+        int importedItemCount = 0;
+        if (Files.isDirectory(path) && gameItemService != null) {
+            try {
+                Map<String, Object> itemRes = gameItemService.importFromPath(projectId, path.toString(), true);
+                Object totalParsed = itemRes.get("totalParsed");
+                if (totalParsed instanceof Number num) {
+                    importedItemCount = num.intValue();
+                }
+            } catch (Exception ignored) {
+                // 目录中不含道具表时不阻断剧情导入
+            }
+        }
+
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("skippedFiles", skipped);
         summary.put("ignoredFiles", ignoredFiles);
         summary.put("importedFileCount", importedSources.size());
         summary.put("importedChapterCount", totalChapters);
+        summary.put("importedItemCount", importedItemCount);
         summary.put("sources", importedSources);
         return summary;
     }
